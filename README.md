@@ -7,7 +7,8 @@ Ekran Kalemi, Windows 10 (1703+) ve Windows 11 için C++ ile yazılmış bir mas
 1. `EkranKalemi.exe` dosyasını çalıştır. Uygulama **Fare** modunda açılır.
 2. **Kalem**, **Fosforlu** veya **Silgi** düğmesini seç. Kalem için renk ve kalınlık seçebilirsin. Fosforlu kalem aynı rengi daha geniş ve yarı saydam çizer.
 3. **Fare** düğmesiyle ekrandaki uygulamaları yeniden kullanırken çizimleri görünür tutabilirsin. `Ctrl+Alt+K`, kullanılabiliyorsa fare modu ile son kullanılan çizim aracı arasında geçiş yapar.
-4. **Geri al**, **Yinele** ve **Temizle** panelin alt kısmında. Paneli başlığından sürükleyebilir, sağ üstteki **×** ile kapatabilirsin.
+4. **Beyaz tahta** ya da **Siyah tahta** düğmesiyle tam ekran bir yazı tahtası aç. İlk kalem rengi beyaz tahtada siyah, siyah tahtada beyazdır. Açık uygulamalara dönmek için **Ekran** düğmesini, `Esc` veya kullanılabiliyorsa `Ctrl+Alt+K` kısayolunu kullan.
+5. **Geri al**, **Yinele** ve **Temizle** o anda açık olan yüzeyde çalışır. Ekran ve iki tahta, oturum boyunca kendi çizimlerini saklar. Paneli başlığından sürükleyebilir, sağ üstteki **×** ile kapatabilirsin.
 
 Çizimler ekrandaki konumlarında kalır, altında açık olan dosyanın parçası hâline gelmez. Uygulamayı kapattığında çizim oturumu sona erer.
 

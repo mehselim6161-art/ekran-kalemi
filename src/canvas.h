@@ -4,10 +4,12 @@
 #include <objidl.h>
 #include <gdiplus.h>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
 enum class Tool { Pointer, Pen, Marker, Eraser, Clear };
+enum class CanvasMode { Screen, Whiteboard, Blackboard, Count };
 
 struct Stroke {
     Tool tool = Tool::Pen;
@@ -24,6 +26,8 @@ public:
 
     bool reset(HWND window);
     void setInteractive(bool drawing) const;
+    void setMode(CanvasMode mode);
+    CanvasMode mode() const { return mode_; }
     bool begin(Tool tool, COLORREF color, float width, POINT position);
     void extend(POINT position);
     void finish();
@@ -31,8 +35,9 @@ public:
     void undo();
     void redo();
     bool isDrawing() const { return !active_.points.empty(); }
-    bool canUndo() const { return cursor_ > 0; }
-    bool canRedo() const { return cursor_ < history_.size(); }
+    bool canUndo() const { return history().cursor > 0; }
+    bool canRedo() const { return history().cursor < history().strokes.size(); }
+    bool canClear() const;
 
 private:
     struct Surface {
@@ -46,9 +51,18 @@ private:
         void release();
     };
 
+    struct History {
+        std::vector<Stroke> strokes;
+        std::size_t cursor = 0;
+    };
+
+    History& history() { return histories_[static_cast<std::size_t>(mode_)]; }
+    const History& history() const { return histories_[static_cast<std::size_t>(mode_)]; }
+    std::uint32_t background() const;
+    void clearPixels(std::uint32_t* pixels) const;
     void commit(Stroke stroke);
     void rebuild();
-    void present();
+    bool present();
     void paint(std::uint32_t* pixels, const Stroke& stroke) const;
 
     HWND window_ = nullptr;
@@ -56,7 +70,7 @@ private:
     SIZE size_{};
     Surface committed_;
     Surface frame_;
-    std::vector<Stroke> history_;
-    std::size_t cursor_ = 0;
+    CanvasMode mode_ = CanvasMode::Screen;
+    std::array<History, static_cast<std::size_t>(CanvasMode::Count)> histories_;
     Stroke active_;
 };

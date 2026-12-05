@@ -7,9 +7,10 @@
 namespace {
 using namespace Gdiplus;
 
-// An alpha of one keeps the empty overlay eligible for pointer input.
-constexpr std::uint32_t blankPixel = 0x01000000;
-const Color blankColor(1, 0, 0, 0);
+// An alpha of one keeps the empty screen overlay eligible for pointer input.
+constexpr std::array<std::uint32_t, static_cast<std::size_t>(CanvasMode::Count)> backgrounds{
+    0x01000000, 0xFFFFFFFF, 0xFF000000
+};
 
 bool samePoint(POINT a, POINT b) {
     return a.x == b.x && a.y == b.y;
@@ -58,18 +59,29 @@ bool Canvas::reset(HWND window) {
         return false;
     }
     rebuild();
-    SIZE size = size_;
-    POINT origin = origin_;
-    POINT source{};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    return UpdateLayeredWindow(window_, nullptr, &origin, &size, committed_.dc,
-                               &source, 0, &blend, ULW_ALPHA) != FALSE;
+    return present();
 }
 
 void Canvas::setInteractive(bool drawing) const {
     const LONG_PTR style = GetWindowLongPtrW(window_, GWL_EXSTYLE);
     SetWindowLongPtrW(window_, GWL_EXSTYLE,
                       drawing ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT);
+}
+
+void Canvas::setMode(CanvasMode mode) {
+    if (mode == mode_) return;
+    finish();
+    mode_ = mode;
+    rebuild();
+    present();
+}
+
+std::uint32_t Canvas::background() const {
+    return backgrounds[static_cast<std::size_t>(mode_)];
+}
+
+void Canvas::clearPixels(std::uint32_t* pixels) const {
+    std::fill_n(pixels, static_cast<std::size_t>(size_.cx) * size_.cy, background());
 }
 
 bool Canvas::begin(Tool tool, COLORREF color, float width, POINT position) {
@@ -93,8 +105,13 @@ void Canvas::finish() {
     commit(std::move(stroke));
 }
 
+bool Canvas::canClear() const {
+    const auto& page = history();
+    return page.cursor > 0 && page.strokes[page.cursor - 1].tool != Tool::Clear;
+}
+
 void Canvas::clear() {
-    if (cursor_ == 0 || history_[cursor_ - 1].tool == Tool::Clear) return;
+    if (!canClear()) return;
     Stroke clearStroke;
     clearStroke.tool = Tool::Clear;
     commit(std::move(clearStroke));
@@ -102,62 +119,66 @@ void Canvas::clear() {
 
 void Canvas::undo() {
     if (!canUndo()) return;
-    --cursor_;
+    --history().cursor;
     rebuild();
     present();
 }
 
 void Canvas::redo() {
     if (!canRedo()) return;
-    paint(committed_.pixels, history_[cursor_]);
-    ++cursor_;
+    auto& page = history();
+    paint(committed_.pixels, page.strokes[page.cursor]);
+    ++page.cursor;
     present();
 }
 
 void Canvas::commit(Stroke stroke) {
-    history_.resize(cursor_);
-    history_.push_back(std::move(stroke));
-    paint(committed_.pixels, history_.back());
-    ++cursor_;
+    auto& page = history();
+    page.strokes.resize(page.cursor);
+    page.strokes.push_back(std::move(stroke));
+    paint(committed_.pixels, page.strokes.back());
+    ++page.cursor;
     present();
 }
 
 void Canvas::rebuild() {
-    std::fill_n(committed_.pixels, static_cast<std::size_t>(size_.cx) * size_.cy, blankPixel);
+    clearPixels(committed_.pixels);
+    const auto& page = history();
     // Earlier strokes are covered by the most recent clear operation.
-    std::size_t start = cursor_;
-    while (start > 0 && history_[start - 1].tool != Tool::Clear) --start;
-    for (std::size_t index = start; index < cursor_; ++index) {
-        paint(committed_.pixels, history_[index]);
+    std::size_t start = page.cursor;
+    while (start > 0 && page.strokes[start - 1].tool != Tool::Clear) --start;
+    for (std::size_t index = start; index < page.cursor; ++index) {
+        paint(committed_.pixels, page.strokes[index]);
     }
 }
 
-void Canvas::present() {
+bool Canvas::present() {
     HDC sourceDc = committed_.dc;
     if (!active_.points.empty()) {
-        const auto bytes = static_cast<std::size_t>(size_.cx) * size_.cy * sizeof(blankPixel);
+        const auto bytes = static_cast<std::size_t>(size_.cx) * size_.cy * sizeof(std::uint32_t);
         std::memcpy(frame_.pixels, committed_.pixels, bytes);
         paint(frame_.pixels, active_);
         sourceDc = frame_.dc;
     }
     POINT source{};
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(window_, nullptr, &origin_, &size_, sourceDc, &source, 0, &blend, ULW_ALPHA);
+    return UpdateLayeredWindow(window_, nullptr, &origin_, &size_, sourceDc,
+                               &source, 0, &blend, ULW_ALPHA) != FALSE;
 }
 
 void Canvas::paint(std::uint32_t* pixels, const Stroke& stroke) const {
     if (stroke.tool == Tool::Clear) {
-        std::fill_n(pixels, static_cast<std::size_t>(size_.cx) * size_.cy, blankPixel);
+        clearPixels(pixels);
         return;
     }
 
-    Bitmap bitmap(size_.cx, size_.cy, size_.cx * sizeof(blankPixel), PixelFormat32bppPARGB,
+    Bitmap bitmap(size_.cx, size_.cy, size_.cx * sizeof(std::uint32_t), PixelFormat32bppPARGB,
                   reinterpret_cast<BYTE*>(pixels));
     Graphics graphics(&bitmap);
     const bool erase = stroke.tool == Tool::Eraser;
     graphics.SetSmoothingMode(erase ? SmoothingModeNone : SmoothingModeAntiAlias);
     graphics.SetCompositingMode(erase ? CompositingModeSourceCopy : CompositingModeSourceOver);
-    const Color color = erase ? blankColor : stroke.color;
+    const Color color = erase ? Color(background()) : stroke.color;
     std::vector<PointF> points;
     points.reserve(stroke.points.size());
     for (const POINT point : stroke.points) {
