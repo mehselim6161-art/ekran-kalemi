@@ -1,33 +1,33 @@
 # Ekran Kalemi
 
-Ekran Kalemi, Windows 10 (1703+) ve Windows 11 için C++ ile yazılmış bir masaüstü çizim uygulaması. Sunum, PDF veya tarayıcı açıkken farenle ekranın üzerinde işaretleme yapabilirsin. Proje, FATİH Kalem'in ekran üzerinde çizim fikrinden esinlenerek geliştirildi.
+Ekran Kalemi, Windows 10 (1809+) ve Windows 11 için C++ ve Qt 6 Widgets ile geliştirilmiş bir masaüstü çizim uygulaması. Sunum, PDF veya tarayıcı üzerinde çizim yapabilir ya da tam ekran boş bir tahta açabilirsin. Proje FATİH Kalem'in ekran üzerinde çizim fikrinden esinleniyor.
+
+## Qt Creator ile açma
+
+1. Qt Online Installer'dan **Qt 6.8 veya daha yeni bir masaüstü sürümü**, o Qt sürümüne uygun **MinGW 64-bit** ve **Qt Creator** bileşenlerini seç. **CMake** ve **Ninja** da derleme için gerekli.
+2. Qt Creator'da **File → Open File or Project** ile bu klasördeki `CMakeLists.txt` dosyasını aç.
+3. **Desktop Qt … MinGW 64-bit** kitini seçip **Configure Project** düğmesine bas.
+4. Kodu soldaki **Projects** panelinde, `src` klasöründe görebilirsin. Yeşil çalıştır düğmesi veya **Ctrl+R** uygulamayı derleyip açar.
+
+Aynı MinGW derleyicisi ve Qt kitiyle komut satırından da derleyebilirsin. Qt SDK, MinGW, CMake ve Ninja yollarını terminalin PATH değişkenine ekledikten sonra proje klasöründe aşağıdaki komutları çalıştır.
+
+```bat
+cmake --preset windows-x64 -DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64
+cmake --build --preset windows-x64
+cmake --install out/build/windows-x64 --prefix "%CD%/out/qt-release"
+```
+
+`CMAKE_PREFIX_PATH` değerini kendi Qt kit klasörünle değiştir. Dağıtım klasöründeki `bin/EkranKalemi.exe` dosyası, yanında duran Qt DLL'leri ve eklentilerle birlikte çalışır.
 
 ## Kullanım
 
-1. `EkranKalemi.exe` dosyasını çalıştır. Uygulama **Fare** modunda açılır.
-2. **Kalem**, **Fosforlu** veya **Silgi** düğmesini seç. Kalem için renk ve kalınlık seçebilirsin. Fosforlu kalem aynı rengi daha geniş ve yarı saydam çizer.
-3. **Fare** düğmesiyle ekrandaki uygulamaları yeniden kullanırken çizimleri görünür tutabilirsin. `Ctrl+Alt+K`, kullanılabiliyorsa fare modu ile son kullanılan çizim aracı arasında geçiş yapar.
-4. **Beyaz tahta** ya da **Siyah tahta** düğmesiyle tam ekran bir yazı tahtası aç. İlk kalem rengi beyaz tahtada siyah, siyah tahtada beyazdır. Açık uygulamalara dönmek için **Ekran** düğmesini, `Esc` veya kullanılabiliyorsa `Ctrl+Alt+K` kısayolunu kullan.
-5. **Geri al**, **Yinele** ve **Temizle** o anda açık olan yüzeyde çalışır. Ekran ve iki tahta, oturum boyunca kendi çizimlerini saklar. Paneli başlığından sürükleyebilir, sağ üstteki **×** ile kapatabilirsin.
-
-Çizimler ekrandaki konumlarında kalır, altında açık olan dosyanın parçası hâline gelmez. Uygulamayı kapattığında çizim oturumu sona erer.
-
-## Visual Studio ile geliştirme
-
-1. Visual Studio Installer'dan **C++ ile masaüstü geliştirme** iş yükünü seç. MSVC, Windows SDK ve **Windows için C++ CMake araçları** bileşenlerini dahil et.
-2. Visual Studio'da **Dosya → Aç → Klasör** ile `CMakeLists.txt` dosyasının bulunduğu proje klasörünü aç.
-3. **Windows x64** yapılandırmasını ve **EkranKalemi.exe** hedefini seç. Başlat düğmesiyle derle ve çalıştır.
-
-Komut satırından, **x64 Native Tools Command Prompt for Visual Studio** içinde aynı işlemi yapabilirsin.
-
-```bat
-cmake --preset windows-x64
-cmake --build --preset windows-x64
-out\build\windows-x64\EkranKalemi.exe
-```
+1. **Ekran** açıkken **Kalem**, **Fosforlu** veya **Silgi** aracını seç. Renk ve kalınlığı panelden ayarla.
+2. Çizimleri görünür tutarken alttaki programı kullanmak için **Fare** düğmesine bas. Kullanılabiliyorsa `Ctrl+Alt+K`, fare modu ile son ekran çizim aracı arasında geçiş yapar.
+3. **Beyaz tahta** siyah kalemle, **Siyah tahta** beyaz kalemle açılır. **Ekran**, `Esc` ya da kullanılabiliyorsa `Ctrl+Alt+K` ile tahtadan çık.
+4. **Geri al**, **Yinele** ve **Temizle** açık olan yüzeyde çalışır. Üç yüzey oturum boyunca kendi çizimlerini saklar. Paneli başlığından sürükleyebilir, sağ üstteki **×** ile kapatabilirsin.
 
 ## Kodun yapısı
 
-- `src/main.cpp` araç panelini, kısayolu ve fare olaylarını yönetir.
-- `src/canvas.cpp` çizimleri GDI+ ile piksel tamponuna işler ve Win32 ile üstteki saydam pencereye aktarır. Geri alma geçmişi çizim darbelerini sırayla tutar.
-- `CMakeLists.txt` ve `CMakePresets.json` derlemeyi tanımlar.
+- `src/main.cpp` Qt Widgets araç panelini ve Windows genel kısayolunu yönetir.
+- `src/canvas.h` ve `src/canvas.cpp` çizim geçmişini, ekran katmanlarını ve QPainter çizimlerini yönetir.
+- `CMakeLists.txt` Qt bağımlılığını, derlemeyi ve çalıştırılabilir klasörün paketlenmesini tanımlar.

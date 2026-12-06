@@ -1,71 +1,182 @@
 #include "canvas.h"
 
-#include <algorithm>
-#include <cstring>
+#include <QEvent>
+#include <QGuiApplication>
+#include <QImage>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QScreen>
+#include <QWidget>
+#include <QWindow>
+
 #include <utility>
 
 namespace {
-using namespace Gdiplus;
+void drawStroke(QPainter& painter, const Stroke& stroke, const QColor& background) {
+    if (stroke.points.empty()) return;
 
-// An alpha of one keeps the empty screen overlay eligible for pointer input.
-constexpr std::array<std::uint32_t, static_cast<std::size_t>(CanvasMode::Count)> backgrounds{
-    0x01000000, 0xFFFFFFFF, 0xFF000000
+    const bool erasing = stroke.tool == Tool::Eraser;
+    const QColor ink = erasing ? background : stroke.color;
+    painter.save();
+    painter.setRenderHint(QPainter::Antialiasing, !erasing);
+    painter.setCompositionMode(erasing ? QPainter::CompositionMode_Source
+                                       : QPainter::CompositionMode_SourceOver);
+    if (stroke.points.size() == 1) {
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(ink);
+        painter.drawEllipse(stroke.points.front(), stroke.width / 2, stroke.width / 2);
+    } else {
+        QPainterPath path(stroke.points.front());
+        for (auto next = stroke.points.begin() + 1; next != stroke.points.end(); ++next) {
+            path.lineTo(*next);
+        }
+        painter.setPen(QPen(ink, stroke.width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPath(path);
+    }
+    painter.restore();
+}
+}
+
+class CanvasWindow : public QWidget {
+public:
+    CanvasWindow(Canvas& canvas, QScreen* screen)
+        : QWidget(nullptr, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+                               Qt::WindowDoesNotAcceptFocus),
+          canvas_(canvas) {
+        setWindowTitle(QStringLiteral("Ekran Kalemi — Çizim alanı"));
+        setAttribute(Qt::WA_TranslucentBackground);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setCursor(Qt::CrossCursor);
+        winId();
+        windowHandle()->setScreen(screen);
+        setGeometry(screen->geometry());
+        connect(screen, &QScreen::geometryChanged, this, [this](const QRect& geometry) {
+            setGeometry(geometry);
+            rebuild();
+        });
+    }
+
+    void setDrawing(bool drawing) {
+        windowHandle()->setFlag(Qt::WindowTransparentForInput, !drawing);
+        update();
+    }
+
+    void append(const Stroke& stroke) {
+        if (committed_.isNull()) {
+            rebuild();
+        } else {
+            if (stroke.tool == Tool::Clear) {
+                committed_.fill(canvas_.background());
+            } else {
+                QPainter painter(&committed_);
+                painter.translate(-geometry().topLeft());
+                drawStroke(painter, stroke, canvas_.background());
+            }
+            update();
+        }
+    }
+
+    void rebuild() {
+        if (size().isEmpty()) return;
+        const qreal ratio = devicePixelRatioF();
+        const QSize pixels = (QSizeF(size()) * ratio).toSize();
+        if (committed_.size() != pixels || !qFuzzyCompare(committed_.devicePixelRatio(), ratio)) {
+            committed_ = QImage(pixels, QImage::Format_ARGB32_Premultiplied);
+            committed_.setDevicePixelRatio(ratio);
+        }
+        const QColor background = canvas_.background();
+        committed_.fill(background);
+        const auto& page = canvas_.history();
+        auto start = page.cursor;
+        while (start > 0 && page.strokes[start - 1].tool != Tool::Clear) --start;
+
+        QPainter painter(&committed_);
+        painter.translate(-geometry().topLeft());
+        for (; start < page.cursor; ++start) {
+            drawStroke(painter, page.strokes[start], background);
+        }
+        update();
+    }
+
+protected:
+    bool event(QEvent* event) override {
+        if (event->type() == QEvent::UngrabMouse) canvas_.finish();
+        const bool handled = QWidget::event(event);
+        if (event->type() == QEvent::DevicePixelRatioChange) rebuild();
+        return handled;
+    }
+
+    void resizeEvent(QResizeEvent*) override {
+        rebuild();
+    }
+
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(QPoint(), committed_);
+        painter.translate(-geometry().topLeft());
+        drawStroke(painter, canvas_.active_, canvas_.background());
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) canvas_.begin(event->globalPosition());
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (event->buttons().testFlag(Qt::LeftButton)) {
+            canvas_.extend(event->globalPosition());
+        } else {
+            canvas_.finish();
+        }
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) {
+            canvas_.extend(event->globalPosition());
+            canvas_.finish();
+        }
+    }
+
+private:
+    Canvas& canvas_;
+    QImage committed_;
 };
 
-bool samePoint(POINT a, POINT b) {
-    return a.x == b.x && a.y == b.y;
-}
-}
-
-Canvas::Surface::~Surface() {
-    release();
+Canvas::Canvas() {
+    for (auto* screen : QGuiApplication::screens()) addDisplay(screen);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, &Canvas::addDisplay);
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this, &Canvas::removeDisplay);
 }
 
-void Canvas::Surface::release() {
-    if (original) SelectObject(dc, original);
-    if (bitmap) DeleteObject(bitmap);
-    if (dc) DeleteDC(dc);
-    dc = nullptr;
-    bitmap = nullptr;
-    original = nullptr;
-    pixels = nullptr;
+Canvas::~Canvas() {
+    // Window destruction can release a mouse grab while the drawing state still exists.
+    active_ = {};
+    windows_.clear();
 }
 
-bool Canvas::Surface::reset(int width, int height) {
-    release();
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-    info.bmiHeader.biWidth = width;
-    info.bmiHeader.biHeight = -height;
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    void* memory = nullptr;
-    dc = CreateCompatibleDC(nullptr);
-    if (!dc) return false;
-    bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &memory, nullptr, 0);
-    if (!bitmap) return false;
-    original = SelectObject(dc, bitmap);
-    pixels = static_cast<std::uint32_t*>(memory);
-    return original != nullptr;
+void Canvas::addDisplay(QScreen* screen) {
+    auto window = std::make_unique<CanvasWindow>(*this, screen);
+    auto* view = window.get();
+    windows_.emplace(screen, std::move(window));
+    view->rebuild();
+    view->show();
+    view->setDrawing(tool_ != Tool::Pointer);
+    emit displaysChanged();
 }
 
-bool Canvas::reset(HWND window) {
-    window_ = window;
-    origin_ = {GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN)};
-    size_ = {GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN)};
-    if (size_.cx <= 0 || size_.cy <= 0 ||
-        !committed_.reset(size_.cx, size_.cy) || !frame_.reset(size_.cx, size_.cy)) {
-        return false;
+void Canvas::removeDisplay(QScreen* screen) {
+    finish();
+    windows_.erase(screen);
+    emit displaysChanged();
+}
+
+QColor Canvas::background() const {
+    switch (mode_) {
+    case CanvasMode::Whiteboard: return Qt::white;
+    case CanvasMode::Blackboard: return Qt::black;
+    default: return QColor(0, 0, 0, 1); // Keeps blank pixels eligible for drawing input.
     }
-    rebuild();
-    return present();
-}
-
-void Canvas::setInteractive(bool drawing) const {
-    const LONG_PTR style = GetWindowLongPtrW(window_, GWL_EXSTYLE);
-    SetWindowLongPtrW(window_, GWL_EXSTYLE,
-                      drawing ? style & ~WS_EX_TRANSPARENT : style | WS_EX_TRANSPARENT);
 }
 
 void Canvas::setMode(CanvasMode mode) {
@@ -73,36 +184,43 @@ void Canvas::setMode(CanvasMode mode) {
     finish();
     mode_ = mode;
     rebuild();
-    present();
+    emit historyChanged();
 }
 
-std::uint32_t Canvas::background() const {
-    return backgrounds[static_cast<std::size_t>(mode_)];
+void Canvas::setBrush(Tool tool, const QColor& color, qreal width) {
+    finish();
+    if (tool != tool_) {
+        for (const auto& display : windows_) display.second->setDrawing(tool != Tool::Pointer);
+    }
+    tool_ = tool;
+    color_ = color;
+    width_ = width;
 }
 
-void Canvas::clearPixels(std::uint32_t* pixels) const {
-    std::fill_n(pixels, static_cast<std::size_t>(size_.cx) * size_.cy, background());
+void Canvas::begin(const QPointF& position) {
+    if (tool_ == Tool::Pointer || !active_.points.empty()) return;
+    QColor ink = color_;
+    if (tool_ == Tool::Marker) ink.setAlpha(92);
+    active_ = {tool_, ink, width_, {position}};
+    for (const auto& display : windows_) display.second->update();
 }
 
-bool Canvas::begin(Tool tool, COLORREF color, float width, POINT position) {
-    if (tool == Tool::Pointer || !active_.points.empty()) return false;
-    const BYTE alpha = tool == Tool::Marker ? 92 : 255;
-    active_ = {tool, Color(alpha, GetRValue(color), GetGValue(color), GetBValue(color)),
-               width, {position}};
-    present();
-    return true;
-}
-
-void Canvas::extend(POINT position) {
-    if (active_.points.empty() || samePoint(active_.points.back(), position)) return;
+void Canvas::extend(const QPointF& position) {
+    if (active_.points.empty() || active_.points.back() == position) return;
     active_.points.push_back(position);
-    present();
+    for (const auto& display : windows_) display.second->update();
 }
 
 void Canvas::finish() {
-    if (active_.points.empty()) return;
-    Stroke stroke = std::exchange(active_, {});
-    commit(std::move(stroke));
+    if (!active_.points.empty()) commit(std::exchange(active_, {}));
+}
+
+bool Canvas::canUndo() const {
+    return history().cursor > 0;
+}
+
+bool Canvas::canRedo() const {
+    return history().cursor < history().strokes.size();
 }
 
 bool Canvas::canClear() const {
@@ -110,93 +228,41 @@ bool Canvas::canClear() const {
     return page.cursor > 0 && page.strokes[page.cursor - 1].tool != Tool::Clear;
 }
 
-void Canvas::clear() {
-    if (!canClear()) return;
-    Stroke clearStroke;
-    clearStroke.tool = Tool::Clear;
-    commit(std::move(clearStroke));
-}
-
 void Canvas::undo() {
+    finish();
     if (!canUndo()) return;
     --history().cursor;
     rebuild();
-    present();
+    emit historyChanged();
 }
 
 void Canvas::redo() {
+    finish();
     if (!canRedo()) return;
     auto& page = history();
-    paint(committed_.pixels, page.strokes[page.cursor]);
-    ++page.cursor;
-    present();
+    const auto& stroke = page.strokes[page.cursor++];
+    for (const auto& display : windows_) display.second->append(stroke);
+    emit historyChanged();
+}
+
+void Canvas::clear() {
+    finish();
+    if (canClear()) {
+        Stroke clearStroke;
+        clearStroke.tool = Tool::Clear;
+        commit(std::move(clearStroke));
+    }
 }
 
 void Canvas::commit(Stroke stroke) {
     auto& page = history();
     page.strokes.resize(page.cursor);
     page.strokes.push_back(std::move(stroke));
-    paint(committed_.pixels, page.strokes.back());
     ++page.cursor;
-    present();
+    for (const auto& display : windows_) display.second->append(page.strokes.back());
+    emit historyChanged();
 }
 
 void Canvas::rebuild() {
-    clearPixels(committed_.pixels);
-    const auto& page = history();
-    // Earlier strokes are covered by the most recent clear operation.
-    std::size_t start = page.cursor;
-    while (start > 0 && page.strokes[start - 1].tool != Tool::Clear) --start;
-    for (std::size_t index = start; index < page.cursor; ++index) {
-        paint(committed_.pixels, page.strokes[index]);
-    }
-}
-
-bool Canvas::present() {
-    HDC sourceDc = committed_.dc;
-    if (!active_.points.empty()) {
-        const auto bytes = static_cast<std::size_t>(size_.cx) * size_.cy * sizeof(std::uint32_t);
-        std::memcpy(frame_.pixels, committed_.pixels, bytes);
-        paint(frame_.pixels, active_);
-        sourceDc = frame_.dc;
-    }
-    POINT source{};
-    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    return UpdateLayeredWindow(window_, nullptr, &origin_, &size_, sourceDc,
-                               &source, 0, &blend, ULW_ALPHA) != FALSE;
-}
-
-void Canvas::paint(std::uint32_t* pixels, const Stroke& stroke) const {
-    if (stroke.tool == Tool::Clear) {
-        clearPixels(pixels);
-        return;
-    }
-
-    Bitmap bitmap(size_.cx, size_.cy, size_.cx * sizeof(std::uint32_t), PixelFormat32bppPARGB,
-                  reinterpret_cast<BYTE*>(pixels));
-    Graphics graphics(&bitmap);
-    const bool erase = stroke.tool == Tool::Eraser;
-    graphics.SetSmoothingMode(erase ? SmoothingModeNone : SmoothingModeAntiAlias);
-    graphics.SetCompositingMode(erase ? CompositingModeSourceCopy : CompositingModeSourceOver);
-    const Color color = erase ? Color(background()) : stroke.color;
-    std::vector<PointF> points;
-    points.reserve(stroke.points.size());
-    for (const POINT point : stroke.points) {
-        points.emplace_back(static_cast<float>(point.x - origin_.x),
-                            static_cast<float>(point.y - origin_.y));
-    }
-    if (points.size() == 1) {
-        const float radius = stroke.width * 0.5f;
-        SolidBrush brush(color);
-        graphics.FillEllipse(&brush, points[0].X - radius, points[0].Y - radius,
-                             stroke.width, stroke.width);
-        return;
-    }
-    GraphicsPath path;
-    path.AddLines(points.data(), static_cast<INT>(points.size()));
-    Pen pen(color, stroke.width);
-    pen.SetLineJoin(LineJoinRound);
-    pen.SetStartCap(LineCapRound);
-    pen.SetEndCap(LineCapRound);
-    graphics.DrawPath(&pen, &path);
+    for (const auto& display : windows_) display.second->rebuild();
 }

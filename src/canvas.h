@@ -1,55 +1,50 @@
 #pragma once
 
-#include <windows.h>
-#include <objidl.h>
-#include <gdiplus.h>
+#include <QColor>
+#include <QObject>
+#include <QPointF>
 
 #include <array>
-#include <cstdint>
+#include <map>
+#include <memory>
 #include <vector>
+
+class CanvasWindow;
+class QScreen;
 
 enum class Tool { Pointer, Pen, Marker, Eraser, Clear };
 enum class CanvasMode { Screen, Whiteboard, Blackboard, Count };
 
 struct Stroke {
     Tool tool = Tool::Pen;
-    Gdiplus::Color color;
-    float width = 0;
-    std::vector<POINT> points;
+    QColor color;
+    qreal width = 0;
+    std::vector<QPointF> points;
 };
 
-class Canvas {
-public:
-    Canvas() = default;
-    Canvas(const Canvas&) = delete;
-    Canvas& operator=(const Canvas&) = delete;
+class Canvas : public QObject {
+    Q_OBJECT
 
-    bool reset(HWND window);
-    void setInteractive(bool drawing) const;
+public:
+    Canvas();
+    ~Canvas() override;
+
     void setMode(CanvasMode mode);
-    CanvasMode mode() const { return mode_; }
-    bool begin(Tool tool, COLORREF color, float width, POINT position);
-    void extend(POINT position);
-    void finish();
-    void clear();
+    void setBrush(Tool tool, const QColor& color, qreal width);
     void undo();
     void redo();
-    bool isDrawing() const { return !active_.points.empty(); }
-    bool canUndo() const { return history().cursor > 0; }
-    bool canRedo() const { return history().cursor < history().strokes.size(); }
+    void clear();
+
+    bool canUndo() const;
+    bool canRedo() const;
     bool canClear() const;
 
-private:
-    struct Surface {
-        HDC dc = nullptr;
-        HBITMAP bitmap = nullptr;
-        HGDIOBJ original = nullptr;
-        std::uint32_t* pixels = nullptr;
+signals:
+    void historyChanged();
+    void displaysChanged();
 
-        ~Surface();
-        bool reset(int width, int height);
-        void release();
-    };
+private:
+    friend class CanvasWindow;
 
     struct History {
         std::vector<Stroke> strokes;
@@ -58,19 +53,20 @@ private:
 
     History& history() { return histories_[static_cast<std::size_t>(mode_)]; }
     const History& history() const { return histories_[static_cast<std::size_t>(mode_)]; }
-    std::uint32_t background() const;
-    void clearPixels(std::uint32_t* pixels) const;
+    QColor background() const;
+    void addDisplay(QScreen* screen);
+    void removeDisplay(QScreen* screen);
+    void begin(const QPointF& position);
+    void extend(const QPointF& position);
+    void finish();
     void commit(Stroke stroke);
     void rebuild();
-    bool present();
-    void paint(std::uint32_t* pixels, const Stroke& stroke) const;
 
-    HWND window_ = nullptr;
-    POINT origin_{};
-    SIZE size_{};
-    Surface committed_;
-    Surface frame_;
     CanvasMode mode_ = CanvasMode::Screen;
-    std::array<History, static_cast<std::size_t>(CanvasMode::Count)> histories_;
+    Tool tool_ = Tool::Pointer;
+    QColor color_;
+    qreal width_ = 6;
     Stroke active_;
+    std::array<History, static_cast<std::size_t>(CanvasMode::Count)> histories_;
+    std::map<QScreen*, std::unique_ptr<CanvasWindow>> windows_;
 };

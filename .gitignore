@@ -2,3 +2,5 @@
 /build/
 /.vs/
 /CMakeUserPresets.json
+/.qtcreator/
+/CMakeLists.txt.user*
