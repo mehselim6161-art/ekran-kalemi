@@ -22,7 +22,7 @@ cmake --install out/build/windows-x64 --prefix "%CD%/out/qt-release"
 ## Kullanım
 
 1. **Ekran** açıkken **Kalem**, **Fosforlu** veya **Silgi** aracını seç. Renk ve kalınlığı panelden ayarla.
-2. Çizimleri görünür tutarken alttaki programı kullanmak için **Fare** düğmesine bas. Kullanılabiliyorsa `Ctrl+Alt+K`, fare modu ile son ekran çizim aracı arasında geçiş yapar.
+2. Çizimleri görünür tutarken alttaki programı kullanmak için **Fare** düğmesine bas. Panel odaktayken `Esc` ile de Fare moduna dönebilirsin. Kullanılabiliyorsa `Ctrl+Alt+K`, fare modu ile son ekran çizim aracı arasında geçiş yapar.
 3. **Beyaz tahta** siyah kalemle, **Siyah tahta** beyaz kalemle açılır. **Ekran**, `Esc` ya da kullanılabiliyorsa `Ctrl+Alt+K` ile tahtadan çık.
 4. **Geri al**, **Yinele** ve **Temizle** açık olan yüzeyde çalışır. Üç yüzey oturum boyunca kendi çizimlerini saklar. Paneli başlığından sürükleyebilir, sağ üstteki **×** ile kapatabilirsin.
 

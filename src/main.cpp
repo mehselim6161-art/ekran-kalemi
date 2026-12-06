@@ -121,7 +121,13 @@ public:
         connect(&canvas_, &Canvas::historyChanged, this, &Panel::refreshHistory);
         connect(&canvas_, &Canvas::displaysChanged, this, &Panel::keepOnScreen);
         auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
-        connect(escape, &QShortcut::activated, this, [this] { selectMode(CanvasMode::Screen); });
+        connect(escape, &QShortcut::activated, this, [this] {
+            if (mode_ == CanvasMode::Screen) {
+                selectTool(Tool::Pointer);
+            } else {
+                selectMode(CanvasMode::Screen);
+            }
+        });
 
         adjustSize();
         moveToPrimaryScreen();
@@ -311,7 +317,6 @@ private:
         canvas_.setMode(mode);
         mode_ = mode;
         refresh();
-        raise();
     }
 
     void selectTool(Tool tool) {
@@ -346,6 +351,8 @@ private:
             shortcut_->setText(hotkeyAvailable_ ? tr("Ctrl+Alt+K · Ekran") : tr("Esc · Ekran"));
         }
         updateBrush();
+        // Changing the overlay's input flag can raise it above the toolbar on Windows.
+        if (isVisible()) raise();
         refreshHistory();
     }
 
